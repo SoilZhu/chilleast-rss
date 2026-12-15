@@ -19,7 +19,7 @@ import {
 import { SOURCES, SOURCES_BY_GROUP, SOURCE_BY_SLUG } from "./sources";
 import type { SourceGroup } from "./sources";
 import type { AllIndex, SiteIndex } from "./types";
-import { escapeXml, idHash, jsonResponse, textResponse } from "./utils";
+import { CORS_HEADERS, escapeXml, idHash, jsonResponse, textResponse, withCors } from "./utils";
 
 const RSS_TYPE = "application/rss+xml; charset=utf-8";
 /** Workers Free allows 50 subrequests per invocation, and R2 operations count
@@ -421,91 +421,98 @@ function indexPage(base: string, group: SourceGroup): Response {
   );
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
-    const base = baseUrl(request);
-    try {
-      if (path === "/" || path === "/notify") return indexPage(base, "notify");
-      if (path === "/hd" || path === "/activity") return indexPage(base, "activity");
-      if (path === "/sources") return jsonResponse(SOURCES);
-      if (path === "/status") {
-        const [notify, activity] = await Promise.all([
-          readAll(env.RSS, "notify"),
-          readAll(env.RSS, "activity"),
-        ]);
-        return jsonResponse({
-          notify: { updatedAt: notify?.updatedAt ?? null, items: notify?.items.length ?? 0 },
-          activity: { updatedAt: activity?.updatedAt ?? null, items: activity?.items.length ?? 0 },
-          sites: SOURCES.length,
-          health: { ...(notify?.health ?? {}), ...(activity?.health ?? {}) },
-        });
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const base = baseUrl(request);
+  try {
+    if (path === "/" || path === "/notify") return indexPage(base, "notify");
+    if (path === "/hd" || path === "/activity") return indexPage(base, "activity");
+    if (path === "/sources") return jsonResponse(SOURCES);
+    if (path === "/status") {
+      const [notify, activity] = await Promise.all([
+        readAll(env.RSS, "notify"),
+        readAll(env.RSS, "activity"),
+      ]);
+      return jsonResponse({
+        notify: { updatedAt: notify?.updatedAt ?? null, items: notify?.items.length ?? 0 },
+        activity: { updatedAt: activity?.updatedAt ?? null, items: activity?.items.length ?? 0 },
+        sites: SOURCES.length,
+        health: { ...(notify?.health ?? {}), ...(activity?.health ?? {}) },
+      });
+    }
+    const shardCount = Number(env.SHARD_COUNT ?? 12) || 12;
+    const limit = limitFrom(url.searchParams);
+    const page = pageFrom(url.searchParams);
+    const selfUrl = feedSelfUrl(base, path, limit, page);
+    if (path === "/rss" || path === "/notify/rss") {
+      return await serveMergedFeed(request, env, "notify", selfUrl, base, limit, page, "rss");
+    }
+    if (path === "/notify/json") {
+      return await serveMergedFeed(request, env, "notify", selfUrl, base, limit, page, "json");
+    }
+    if (path === "/hd/rss" || path === "/activity/rss") {
+      return await serveMergedFeed(request, env, "activity", selfUrl, base, limit, page, "rss");
+    }
+    if (path === "/activity/json") {
+      return await serveMergedFeed(request, env, "activity", selfUrl, base, limit, page, "json");
+    }
+    if (path.startsWith("/rss/") || path.startsWith("/notify/rss/")) {
+      const prefix = path.startsWith("/notify/rss/") ? "/notify/rss/" : "/rss/";
+      return await serveSiteFeed(
+        request, env, "notify", path.slice(prefix.length), selfUrl, base, limit, page, shardCount, "rss",
+      );
+    }
+    if (path.startsWith("/notify/json/")) {
+      return await serveSiteFeed(
+        request, env, "notify", path.slice("/notify/json/".length), selfUrl, base, limit, page, shardCount, "json",
+      );
+    }
+    if (path.startsWith("/hd/rss/") || path.startsWith("/activity/rss/")) {
+      const prefix = path.startsWith("/activity/rss/") ? "/activity/rss/" : "/hd/rss/";
+      return await serveSiteFeed(
+        request, env, "activity", path.slice(prefix.length), selfUrl, base, limit, page, shardCount, "rss",
+      );
+    }
+    if (path.startsWith("/activity/json/")) {
+      return await serveSiteFeed(
+        request, env, "activity", path.slice("/activity/json/".length), selfUrl, base, limit, page, shardCount, "json",
+      );
+    }
+    if (path.startsWith("/full/")) {
+      return await handleFull(request, env, decodeURIComponent(path.slice("/full/".length)));
+    }
+    if (path === "/admin/poll") {
+      if (!(await validToken(url.searchParams.get("token"), env.ADMIN_TOKEN))) {
+        return jsonResponse({ error: "not found" }, 404);
       }
       const shardCount = Number(env.SHARD_COUNT ?? 12) || 12;
-      const limit = limitFrom(url.searchParams);
-      const page = pageFrom(url.searchParams);
-      const selfUrl = feedSelfUrl(base, path, limit, page);
-      if (path === "/rss" || path === "/notify/rss") {
-        return await serveMergedFeed(request, env, "notify", selfUrl, base, limit, page, "rss");
-      }
-      if (path === "/notify/json") {
-        return await serveMergedFeed(request, env, "notify", selfUrl, base, limit, page, "json");
-      }
-      if (path === "/hd/rss" || path === "/activity/rss") {
-        return await serveMergedFeed(request, env, "activity", selfUrl, base, limit, page, "rss");
-      }
-      if (path === "/activity/json") {
-        return await serveMergedFeed(request, env, "activity", selfUrl, base, limit, page, "json");
-      }
-      if (path.startsWith("/rss/") || path.startsWith("/notify/rss/")) {
-        const prefix = path.startsWith("/notify/rss/") ? "/notify/rss/" : "/rss/";
-        return await serveSiteFeed(
-          request, env, "notify", path.slice(prefix.length), selfUrl, base, limit, page, shardCount, "rss",
-        );
-      }
-      if (path.startsWith("/notify/json/")) {
-        return await serveSiteFeed(
-          request, env, "notify", path.slice("/notify/json/".length), selfUrl, base, limit, page, shardCount, "json",
-        );
-      }
-      if (path.startsWith("/hd/rss/") || path.startsWith("/activity/rss/")) {
-        const prefix = path.startsWith("/activity/rss/") ? "/activity/rss/" : "/hd/rss/";
-        return await serveSiteFeed(
-          request, env, "activity", path.slice(prefix.length), selfUrl, base, limit, page, shardCount, "rss",
-        );
-      }
-      if (path.startsWith("/activity/json/")) {
-        return await serveSiteFeed(
-          request, env, "activity", path.slice("/activity/json/".length), selfUrl, base, limit, page, shardCount, "json",
-        );
-      }
-      if (path.startsWith("/full/")) {
-        return await handleFull(request, env, decodeURIComponent(path.slice("/full/".length)));
-      }
-      if (path === "/admin/poll") {
-        if (!(await validToken(url.searchParams.get("token"), env.ADMIN_TOKEN))) {
-          return jsonResponse({ error: "not found" }, 404);
-        }
-        const shardCount = Number(env.SHARD_COUNT ?? 12) || 12;
-        const raw = url.searchParams.get("shard");
-        const shard = raw === null
-          ? Math.floor(new Date().getUTCMinutes() / 5) % shardCount
-          : Number(raw) % shardCount;
-        await pollShard(env, shard, shardCount);
-        return jsonResponse({ ok: true, shard, shardCount });
-      }
-      return jsonResponse({ error: "not found" }, 404);
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          msg: "request failed",
-          path,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-      return jsonResponse({ error: "internal error" }, 500);
+      const raw = url.searchParams.get("shard");
+      const shard = raw === null
+        ? Math.floor(new Date().getUTCMinutes() / 5) % shardCount
+        : Number(raw) % shardCount;
+      await pollShard(env, shard, shardCount);
+      return jsonResponse({ ok: true, shard, shardCount });
     }
+    return jsonResponse({ error: "not found" }, 404);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        msg: "request failed",
+        path,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return jsonResponse({ error: "internal error" }, 500);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return withCors(await handleRequest(request, env));
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
