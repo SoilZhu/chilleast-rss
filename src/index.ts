@@ -1,5 +1,5 @@
 import { fetchArticle, fulltextCacheKey } from "./fulltext";
-import { fetchList, historyPageUrl, paginationFromHtml, parseSource } from "./parse";
+import { fetchList, historyPageUrl, paginationForSource, parseSource } from "./parse";
 import { paginateItems, renderRss } from "./rss";
 import {
   emptyAll,
@@ -162,7 +162,7 @@ async function pollOneSource(
     // Cap the page count so a shard stays under the 50-subrequest budget.
     if (source.mode !== "lib" && typeof raw === "string") {
       try {
-        const pagination = paginationFromHtml(raw);
+        const pagination = paginationForSource(source, raw);
         if (pagination) {
           const cursor = await readCursor(env.RSS, source.slug);
           if (!cursor?.done) {

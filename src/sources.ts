@@ -1,3 +1,6 @@
+import { SITE_RULES } from "./rules";
+import type { SiteRule } from "./rules";
+
 export interface LibApi {
   appId: string;
   engineInstanceId: string;
@@ -20,6 +23,8 @@ export interface Source {
   exclude?: string;
   /** force date from URL even if the page shows one */
   dateMode?: "auto" | "url";
+  /** per-site extraction rule (see src/rules.ts) */
+  rule?: SiteRule;
 }
 
 /**
@@ -112,6 +117,11 @@ const ACTIVITY_SOURCES: Source[] = [
   },
   { slug: "www-hd", name: "学校主页·学术活动", url: "https://www.hunau.edu.cn/xshd/", group: "activity" },
 ];
+
+for (const source of NOTICE_SOURCES) {
+  const rule = SITE_RULES[source.slug];
+  if (rule) source.rule = rule;
+}
 
 export const SOURCES: Source[] = [...NOTICE_SOURCES, ...ACTIVITY_SOURCES];
 export const SOURCES_BY_GROUP: Record<SourceGroup, Source[]> = {

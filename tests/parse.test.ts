@@ -74,7 +74,8 @@ test("parseLib reads the library JSON payload", () => {
 });
 
 test("parseSource honors an explicit pageUrl for history pages", () => {
-  const withInclude: Source = { ...source, include: "/index_\\d+\\.html|/t20\\d{6}_" };
+  const generic: Source = { ...source, slug: "generic-demo" };
+  const withInclude: Source = { ...generic, include: "/index_\\d+\\.html|/t20\\d{6}_" };
   const html = `<a href="index_1.html">相对链接通知标题</a>`;
   const page = "https://jjxy.hunau.edu.cn/xwgg/tzgg/index_1.html";
   const items = parseSource(withInclude, html, NOW, page);

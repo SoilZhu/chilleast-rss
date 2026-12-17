@@ -92,9 +92,9 @@ export function shanghaiToday(): string {
   return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-interface YMD { y: number; m: number; d: number }
+export interface YMD { y: number; m: number; d: number }
 
-function makeDate(parts: YMD): { date: string; timestamp: number } | null {
+export function makeDate(parts: YMD): { date: string; timestamp: number } | null {
   const { y, m, d } = parts;
   if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
   const probe = new Date(Date.UTC(y, m - 1, d));
@@ -109,7 +109,19 @@ function makeDate(parts: YMD): { date: string; timestamp: number } | null {
 
 export function dateFromUrl(url: string): { date: string; timestamp: number } | null {
   const m = url.match(/\/t(20\d{2})(\d{2})(\d{2})_/);
-  return m ? makeDate({ y: +m[1], m: +m[2], d: +m[3] }) : null;
+  if (m) return makeDate({ y: +m[1], m: +m[2], d: +m[3] });
+  // Some list-only pages link PDF attachments whose date is only in P0+YYMMDD.
+  const p = url.match(/\/P0(?:20)?(\d{2})(\d{2})(\d{2})/);
+  return p ? makeDate({ y: 2000 + +p[1], m: +p[2], d: +p[3] }) : null;
+}
+
+/** Year from the /YYYYMM/ directory of an article URL (works for t*.html and P*.pdf). */
+export function yearFromUrl(url: string): number | null {
+  const path = new URL(url).pathname;
+  const dir = path.match(/\/(20\d{2})\d{2}\//);
+  if (dir) return Number(dir[1]);
+  const t = path.match(/\/t(20\d{2})\d{4}_/);
+  return t ? Number(t[1]) : null;
 }
 
 /** Visible date from the container HTML. Order matters: the <em>MM.DD</em>YYYY
